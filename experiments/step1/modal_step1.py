@@ -81,7 +81,14 @@ def prepare_data():
     print("train/val overlap:", len(key(train) & key(test.head(VAL_PROBLEMS))))
 
 
-def overrides(run: str, smoke: bool) -> list[str]:
+# The paper's script trains bf16 parameters. At lr 3e-6 that rounds most updates to zero, so the default
+# here is the fork's own default: fp32 parameters and optimizer state, with bf16 autocast compute.
+# fp32 takes about 9 GB more per GPU, hence the smaller vLLM share.
+PRECISION = {"fp32": ("fp32", 0.6), "bf16": ("bf16", 0.8)}
+
+
+def overrides(run: str, smoke: bool, dtype: str = "fp32", full_size: bool = False) -> list[str]:
+    model_dtype, vllm_share = PRECISION[dtype]
     out = f"/vol/runs/{run}"
     o = {
         # --- from run_qwen2.5-coder-3b-fft.sh, unchanged ---
@@ -99,7 +106,6 @@ def overrides(run: str, smoke: bool) -> list[str]:
         "trainer.n_gpus_per_node": GPUS,
         "trainer.nnodes": 1,
         "trainer.test_freq": 10,
-        "actor_rollout_ref.actor.fsdp_config.model_dtype": "bf16",
         "actor_rollout_ref.model.use_liger": True,
         "actor_rollout_ref.actor.optim.lr": 3e-6,
         "actor_rollout_ref.model.use_remove_padding": True,
@@ -111,7 +117,6 @@ def overrides(run: str, smoke: bool) -> list[str]:
         "actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu": 4,
         "actor_rollout_ref.rollout.tensor_model_parallel_size": 1,
         "actor_rollout_ref.rollout.name": "vllm",
-        "actor_rollout_ref.rollout.gpu_memory_utilization": 0.8,
         "actor_rollout_ref.rollout.dtype": "bfloat16",
         "actor_rollout_ref.rollout.n": 8,
         "actor_rollout_ref.rollout.enforce_eager": False,
@@ -121,6 +126,8 @@ def overrides(run: str, smoke: bool) -> list[str]:
         "algorithm.use_kl_in_reward": False,
         "reward_model.enable": False,
         # --- requested changes ---
+        "actor_rollout_ref.actor.fsdp_config.model_dtype": model_dtype,
+        "actor_rollout_ref.rollout.gpu_memory_utilization": vllm_share,
         "actor_rollout_ref.model.path": "/tmp/model",
         "data.val_files": f"/vol/data/val{VAL_PROBLEMS}.parquet",
         "trainer.total_epochs": 5,
@@ -150,13 +157,16 @@ def overrides(run: str, smoke: bool) -> list[str]:
         # --- environment ---
         "ray_kwargs.ray_init.num_cpus": CPUS,
     }
-    if smoke:
+    if smoke and not full_size:
         o |= {
             "data.train_batch_size": 8,
             "actor_rollout_ref.actor.ppo_mini_batch_size": 8,
             "actor_rollout_ref.rollout.n": 2,
-            "actor_rollout_ref.rollout.val_kwargs.n": 2,
             "data.max_response_length": 512,
+        }
+    if smoke:
+        o |= {
+            "actor_rollout_ref.rollout.val_kwargs.n": 2,
             "data.val_files": "/vol/data/val_smoke.parquet",
             "trainer.total_training_steps": 3,
             "trainer.save_freq": 1,
@@ -169,7 +179,10 @@ def overrides(run: str, smoke: bool) -> list[str]:
     image=image, gpu=f"H100!:{GPUS}", volumes=VOLS, cpu=CPUS, memory=131072, timeout=24 * 3600,
     retries=modal.Retries(max_retries=2, initial_delay=10.0), single_use_containers=True,
 )
-def train(run: str, smoke: bool = False, max_hours: float = 16.0, extra: list[str] = []):
+def train(
+    run: str, smoke: bool = False, max_hours: float = 16.0, extra: list[str] = [], dtype: str = "fp32",
+    full_size: bool = False,
+):
     """Runs training. Restarts (preemption, crash) resume from the last full checkpoint.
 
     max_hours caps total GPU-container time for the run across restarts, as a spending limit.
@@ -186,7 +199,7 @@ def train(run: str, smoke: bool = False, max_hours: float = 16.0, extra: list[st
         import pandas as pd
 
         pd.read_parquet("/vol/data/test.parquet").head(8).to_parquet("/vol/data/val_smoke.parquet")
-    args = overrides(run, smoke) + list(extra)
+    args = overrides(run, smoke, dtype, full_size) + list(extra)
     (out / "overrides.json").write_text(json.dumps(args, indent=1))
     (out / "pip_freeze.txt").write_text(subprocess.run(["uv", "pip", "freeze", "--system"], capture_output=True, text=True).stdout)
     env = dict(os.environ, VERL_FILE_LOGGER_PATH=str(out / "metrics.jsonl"), STEP1_FULL_EVERY="2" if smoke else "20")
@@ -250,19 +263,60 @@ def export_hf(run: str, step: int, compare: bool = True):
           f"(|w|<2^-10: {small_changed / small:.2%} of {small / n:.2%}; larger: {(changed - small_changed) / (n - small):.4%})")
 
 
+@app.function(image=image, volumes=VOLS, cpu=8, memory=98304, timeout=3600)
+def weight_delta(run: str, steps: list[int]):
+    """Fraction of weights that differ from the base model, read from the raw shards (no bf16 cast)."""
+    import torch
+    from huggingface_hub import snapshot_download
+    from safetensors.torch import load_file
+
+    base = {k: v for f in pathlib.Path(snapshot_download(MODEL)).glob("*.safetensors") for k, v in load_file(f).items()}
+    for step in steps:
+        d = f"/vol/runs/{run}/checkpoints/global_step_{step}/actor"
+        shards = [torch.load(f"{d}/model_world_size_{GPUS}_rank_{r}.pt", map_location="cpu", weights_only=False) for r in range(GPUS)]
+        c = dict(n=0, changed=0, big=0, big_changed=0, big_changed_bf16=0)
+        dtypes = set()
+        for k, x in base.items():
+            parts = [s[k] for s in shards]
+            place = parts[0].placements[0]
+            y = torch.cat([t._local_tensor for t in parts], place.dim) if place.is_shard() else parts[0]._local_tensor
+            dtypes.add(str(y.dtype))
+            x, diff = x.float(), y.float() != x.float()
+            big = x.abs() >= 1e-3
+            c["n"] += x.numel(); c["changed"] += diff.sum().item()
+            c["big"] += big.sum().item(); c["big_changed"] += (diff & big).sum().item()
+            c["big_changed_bf16"] += ((y.bfloat16() != x.bfloat16()) & big).sum().item()
+        print(f"STEP1_DELTA run={run} step={step} dtype={dtypes} tensors={len(base)} all_changed={c['changed'] / c['n']:.4%} "
+              f"|w|>=1e-3 ({c['big'] / c['n']:.1%} of weights) changed={c['big_changed'] / c['big']:.4%} "
+              f"changed_after_bf16_cast={c['big_changed_bf16'] / c['big']:.4%}", flush=True)
+
+
+@app.function(image=image, volumes=VOLS, timeout=600)
+def rename_run(src: str, dst: str):
+    a, b = pathlib.Path(f"/vol/runs/{src}"), pathlib.Path(f"/vol/runs/{dst}")
+    if not a.exists() or b.exists():
+        raise FileExistsError(f"need {a} to exist and {b} not to")
+    a.rename(b)
+    vol.commit()
+    print("renamed", a, "->", b, sorted(p.name for p in b.iterdir()))
+
+
 @app.local_entrypoint()
-def smoke(run: str = "smoke", export: bool = True):
-    """3 tiny steps, then a second container that must resume at step 3 and run 2 more."""
-    for extra in ([], ["trainer.total_training_steps=5"]):
-        result = train.remote(run, smoke=True, max_hours=0.75, extra=extra)
+def smoke(run: str = "smoke", dtype: str = "fp32", full_size: bool = False, resume: bool = True):
+    """3 steps (tiny unless full_size), a weight-change check, then optionally a resume from step 3 for 2 more."""
+    def go(extra):
+        result = train.remote(run, smoke=True, max_hours=0.75, extra=extra, dtype=dtype, full_size=full_size)
         print(result)
         if result != "finished":
             raise SystemExit(1)
-    if export:
-        export_hf.remote(run, 5)
+
+    go([])
+    weight_delta.remote(run, [1, 3])
+    if resume:
+        go(["trainer.total_training_steps=5"])
 
 
 @app.local_entrypoint()
-def launch(run: str = "a0_seed0", max_hours: float = 16.0):
-    call = train.spawn(run, max_hours=max_hours)
+def launch(run: str = "a0_seed0", max_hours: float = 16.0, dtype: str = "fp32"):
+    call = train.spawn(run, max_hours=max_hours, dtype=dtype)
     print("spawned", call.object_id)

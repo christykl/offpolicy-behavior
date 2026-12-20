@@ -8,6 +8,13 @@ The training reward is the fork's `countdown_code` reward (0, 0.2 or 1.2).
     modal run experiments/step1/modal_step1.py::smoke           # 3 tiny steps, then a checkpoint export
     modal run --detach experiments/step1/modal_step1.py::launch # full run, 625 steps
 
+Parameters and optimizer state are fp32 with bf16 autocast compute, which is the fork's default. The
+paper's script uses bf16 parameters. At lr 3e-6 that rounds away most updates: after 3 steps 0.01% of weights
+above 2^-10 had changed. In fp32, 99.3% of weights above 1e-3 change in one step. `gpu_memory_utilization`
+is 0.6 instead of 0.8 to make room. The stopped bf16 run is kept as `a0_seed0_bf16`; to continue it:
+
+    modal run --detach experiments/step1/modal_step1.py::launch --run a0_seed0_bf16 --dtype bf16
+
 Restarts resume from the last full checkpoint. `--max-hours` caps GPU time across restarts.
 
 ## Files
