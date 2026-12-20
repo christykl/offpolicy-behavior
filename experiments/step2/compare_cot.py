@@ -64,4 +64,4 @@ def main(root, blind=None, key=None):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    main(a[0], *(a[2:4] if len(a) > 2 else ()))
+    main(a[0], *a[1:3])
