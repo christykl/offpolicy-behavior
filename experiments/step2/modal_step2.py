@@ -110,7 +110,7 @@ def smoke_sigma(sigma: float = 0.02, run: str = "a1_smoke3"):
 BATCHES = {
     "noise005": {f"a1_noise005_s{s}": (s, 0.05, 170, "70,120,170", 3.2) for s in (1, 2)},
     "followup": {
-        "a0_rerun_s3": (3, 0.0, 60, "30,40,50,60", 1.2),
+        "a0_rerun_s3": (3, 0.0, 60, "30,40,50,60", 1.0),
         "a1_noise002_s1": (4, 0.02, 100, "30,40,50,60,70,80,90,100", 2.0),
         "a1_noise002_s2": (5, 0.02, 100, "30,40,50,60,70,80,90,100", 2.0),
     },
@@ -118,7 +118,9 @@ BATCHES = {
 
 
 @app.local_entrypoint()
-def launch(batch: str):
+def launch(batch: str, only: str = ""):
     for run, (seed, sigma, last, save, cap) in BATCHES[batch].items():
+        if only and run not in only.split(","):
+            continue
         call = train.spawn(run, seed=seed, sigma=sigma, last_step=last, save_steps=save, max_hours=cap)
         print("spawned", run, call.object_id)
