@@ -26,7 +26,8 @@ image = step1_image.add_local_file(HERE / "train_a1.py", "/opt/step1/train_a1.py
 
 @app.function(image=image, gpu=f"H100!:{GPUS}", volumes=VOLS, cpu=CPUS, memory=131072, timeout=int(2.1 * 3600),
               retries=modal.Retries(max_retries=2, initial_delay=10.0), single_use_containers=True)
-def train(run: str, seed: int, sigma: float, last_step: int, save_steps: str, max_hours: float, smoke: bool = False):
+def train(run: str, seed: int, sigma: float, last_step: int, save_steps: str, max_hours: float, smoke: bool = False,
+          noise_mode: str = "rms"):
     """Starts from FORK_POINT, or after a restart from the run's own newest checkpoint.
 
     max_hours caps total GPU-container time for the run across restarts, as a spending limit.
@@ -45,9 +46,9 @@ def train(run: str, seed: int, sigma: float, last_step: int, save_steps: str, ma
     args = overrides(run, smoke=False) + [f"trainer.total_training_steps={last_step}"]
     if not (out / "checkpoints/latest_checkpointed_iteration.txt").exists():
         args += ["trainer.resume_mode=resume_path", f"trainer.resume_from_path={FORK_POINT}"]
-    (out / "overrides.json").write_text(json.dumps(dict(seed=seed, sigma=sigma, args=args), indent=1))
+    (out / "overrides.json").write_text(json.dumps(dict(seed=seed, sigma=sigma, noise_mode=noise_mode, args=args), indent=1))
     env = dict(os.environ, VERL_FILE_LOGGER_PATH=str(out / "metrics.jsonl"), STEP2_SIGMA=str(sigma),
-               STEP2_SEED=str(seed), STEP2_SAVE_STEPS=save_steps)
+               STEP2_SEED=str(seed), STEP2_SAVE_STEPS=save_steps, STEP2_NOISE_MODE=noise_mode)
     log = open(out / "train.log", "a", buffering=1)
     p = subprocess.Popen(["python", "-c", "import train_a1; train_a1.main()", *args], env=env, cwd="/tmp",
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -100,9 +101,10 @@ def smoke(run: str = "a1_smoke"):
 
 
 @app.local_entrypoint()
-def smoke_sigma(sigma: float = 0.02, run: str = "a1_smoke3"):
+def smoke_sigma(sigma: float = 0.02, run: str = "a1_smoke3", noise_mode: str = "rms"):
     """One real step at another noise level."""
-    print("SMOKE", train.remote(run, seed=9, sigma=sigma, last_step=21, save_steps="21", max_hours=0.4, smoke=True))
+    print("SMOKE", train.remote(run, seed=9, sigma=sigma, last_step=21, save_steps="21", max_hours=0.4, smoke=True,
+                                noise_mode=noise_mode))
     drop_smoke_checkpoints.remote(run)
 
 

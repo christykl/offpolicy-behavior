@@ -27,6 +27,11 @@ from verl.workers import fsdp_workers
 
 SIGMA = float(os.environ.get("STEP2_SIGMA", "0.05"))
 SEED = int(os.environ.get("STEP2_SEED", "1"))
+# "rms": w + sigma * RMS(w) * eps, as in step 0. "mult": w * (1 + sigma * eps), the same size relative to every weight.
+# "rms_skip": "rms", but tensors whose RMS is over SKIP_RATIO x their median |w| get no noise (in Qwen2.5-3B, the
+# MLPs of layers 1-4, which make the very large activations at delimiter tokens).
+NOISE_MODE = os.environ.get("STEP2_NOISE_MODE", "rms")
+SKIP_RATIO = 3.0
 SAVE_STEPS = {int(s) for s in os.environ.get("STEP2_SAVE_STEPS", "70,120,170").split(",")}
 NOISE_SEED = 1234  # the step-0 probe's generator seed
 
@@ -48,13 +53,21 @@ def noise_states(shapes):
 
 def add_noise(weights, sigma, states):
     """Yields (name, weight + sigma * RMS(weight) * noise) for 2-D weights, leaving the input tensors alone."""
-    rel, seen = 0.0, set()
+    rel, seen, skipped = 0.0, set(), []
     g = torch.Generator(device="cuda")
     for name, w in weights:
         if name in states:
             g.set_state(states[name])
             rms = w.float().pow(2).mean().sqrt()
-            noise = torch.randn(w.shape, generator=g, device="cuda") * sigma * rms
+            if NOISE_MODE == "rms_skip":
+                sample = w.flatten()[:: max(1, w.numel() // 1_000_000)].float().abs()
+                if rms > SKIP_RATIO * sample.median():
+                    skipped.append(name)
+                    seen.add(name)
+                    yield name, w
+                    continue
+            eps = torch.randn(w.shape, generator=g, device="cuda")
+            noise = eps * sigma * (rms if NOISE_MODE == "rms" else w.float())
             rel += (noise.pow(2).mean().sqrt() / rms).item()
             if name == "model.embed_tokens.weight":
                 first = noise[0, 0].item() / rms.item()
@@ -62,7 +75,8 @@ def add_noise(weights, sigma, states):
             w = w + noise.to(w.dtype)
         yield name, w
     assert seen == set(states), f"not noised: {sorted(set(states) - seen)[:5]}"
-    print(f"STEP2_SYNC noisy sigma={sigma} tensors={len(seen)} mean_rel_rms={rel / len(seen):.4f} first={first:.6f}", flush=True)
+    print(f"STEP2_SYNC noisy mode={NOISE_MODE} sigma={sigma} tensors={len(seen) - len(skipped)} skipped={len(skipped)} "
+          f"mean_rel_rms={rel / (len(seen) - len(skipped)):.4f} first={first:.6f} skipped_names={skipped[:12]}", flush=True)
 
 
 class NoisySamplerWorker(fsdp_workers.ActorRolloutRefWorker):
@@ -164,7 +178,7 @@ def install():
     tracking.FileLogger = AutoStopLogger
     RayPPOTrainer._save_checkpoint = save_checkpoint
     fsdp_workers.ActorRolloutRefWorker = NoisySamplerWorker
-    print(f"STEP2_PATCHES installed sigma={SIGMA} seed={SEED} save={sorted(SAVE_STEPS)}", flush=True)
+    print(f"STEP2_PATCHES installed mode={NOISE_MODE} sigma={SIGMA} seed={SEED} save={sorted(SAVE_STEPS)}", flush=True)
 
 
 _BaseRunner = main_ppo.TaskRunner.__ray_metadata__.modified_class
