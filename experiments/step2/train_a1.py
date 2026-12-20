@@ -81,8 +81,8 @@ class NoisySamplerWorker(fsdp_workers.ActorRolloutRefWorker):
                 shapes.pop("lm_head.weight", None)  # same tensor as the embedding, which vLLM reuses
             self._states = noise_states(shapes)
         original = self.rollout.update_weights
-        if self._clean:
-            print("STEP2_SYNC clean (validation)", flush=True)
+        if self._clean or SIGMA == 0:
+            print(f"STEP2_SYNC clean ({'validation' if self._clean else 'on-policy training'})", flush=True)
         else:
             async def noisy(weights, **kw):
                 return await original(add_noise(weights, SIGMA, self._states), **kw)
@@ -107,7 +107,7 @@ class NoisySamplerWorker(fsdp_workers.ActorRolloutRefWorker):
         q = part.batch["rollout_log_probs"].float().cpu()
         mask = part.batch["attention_mask"][:, -q.shape[1]:].bool().cpu()
         gap = (p - q)[mask].abs()
-        print(f"STEP2_GAP {'clean' if self._clean else 'noisy'} rank={self.rank} tokens={gap.numel()} "
+        print(f"STEP2_GAP {'val' if self._clean else 'train'} sigma={0 if self._clean else SIGMA} rank={self.rank} tokens={gap.numel()} "
               f"mean={gap.mean():.4f} max={gap.max():.2f}", flush=True)
 
 

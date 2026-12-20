@@ -1,7 +1,7 @@
-"""Step 2, arm A1 only: continue step 1 from step 20 with a noisy sampler and no correction.
+"""Step 2: continue step 1 from step 20 with a noisy sampler and no correction (A1), or on-policy (A0).
 
     modal run experiments/step2/modal_step2.py::smoke
-    modal run --detach experiments/step2/modal_step2.py::launch
+    modal run --detach experiments/step2/modal_step2.py::launch --batch followup
 
 Image, data and every training setting come from step 1. See README.md.
 """
@@ -24,7 +24,7 @@ app = modal.App("offpolicy-step2")
 image = step1_image.add_local_file(HERE / "train_a1.py", "/opt/step1/train_a1.py").add_local_python_source("modal_step1")
 
 
-@app.function(image=image, gpu=f"H100!:{GPUS}", volumes=VOLS, cpu=CPUS, memory=131072, timeout=int(3.4 * 3600),
+@app.function(image=image, gpu=f"H100!:{GPUS}", volumes=VOLS, cpu=CPUS, memory=131072, timeout=int(2.1 * 3600),
               retries=modal.Retries(max_retries=2, initial_delay=10.0), single_use_containers=True)
 def train(run: str, seed: int, sigma: float, last_step: int, save_steps: str, max_hours: float, smoke: bool = False):
     """Starts from FORK_POINT, or after a restart from the run's own newest checkpoint.
@@ -33,7 +33,7 @@ def train(run: str, seed: int, sigma: float, last_step: int, save_steps: str, ma
     """
     from huggingface_hub import snapshot_download
 
-    assert run.startswith("a1_"), "step 2 runs must not share a name with a step 1 run"
+    assert run.startswith(("a1_", "a0_rerun_")), "step 2 runs must not share a name with a step 1 run"
     out = pathlib.Path(f"/vol/runs/{run}")
     out.mkdir(parents=True, exist_ok=True)
     usage = out / "usage_seconds.json"
@@ -100,8 +100,25 @@ def smoke(run: str = "a1_smoke"):
 
 
 @app.local_entrypoint()
-def launch(max_hours: float = 3.2, sigma: float = 0.05):
-    for seed in (1, 2):
-        call = train.spawn(f"a1_noise{str(sigma).replace('.', '')}_s{seed}", seed=seed, sigma=sigma, last_step=170,
-                           save_steps="70,120,170", max_hours=max_hours)
-        print("spawned seed", seed, call.object_id)
+def smoke_sigma(sigma: float = 0.02, run: str = "a1_smoke3"):
+    """One real step at another noise level."""
+    print("SMOKE", train.remote(run, seed=9, sigma=sigma, last_step=21, save_steps="21", max_hours=0.4, smoke=True))
+    drop_smoke_checkpoints.remote(run)
+
+
+# name: (sampling seed, sigma, last step, save steps, cap in GPU-container hours)
+BATCHES = {
+    "noise005": {f"a1_noise005_s{s}": (s, 0.05, 170, "70,120,170", 3.2) for s in (1, 2)},
+    "followup": {
+        "a0_rerun_s3": (3, 0.0, 60, "30,40,50,60", 1.2),
+        "a1_noise002_s1": (4, 0.02, 100, "30,40,50,60,70,80,90,100", 2.0),
+        "a1_noise002_s2": (5, 0.02, 100, "30,40,50,60,70,80,90,100", 2.0),
+    },
+}
+
+
+@app.local_entrypoint()
+def launch(batch: str):
+    for run, (seed, sigma, last, save, cap) in BATCHES[batch].items():
+        call = train.spawn(run, seed=seed, sigma=sigma, last_step=last, save_steps=save, max_hours=cap)
+        print("spawned", run, call.object_id)
