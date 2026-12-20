@@ -32,6 +32,9 @@ SEED = int(os.environ.get("STEP2_SEED", "1"))
 # MLPs of layers 1-4, which make the very large activations at delimiter tokens).
 NOISE_MODE = os.environ.get("STEP2_NOISE_MODE", "rms")
 SKIP_RATIO = 3.0
+# Staleness (arm A2): if STALE_K > 0 the training sampler gets the weights from its last sync, refreshed every
+# STALE_K training steps (the first step after a (re)start syncs), and no noise. Lag cycles 0, 1, ..., K-1.
+STALE_K = int(os.environ.get("STEP2_STALE_K", "0"))
 SAVE_STEPS = {int(s) for s in os.environ.get("STEP2_SAVE_STEPS", "70,120,170").split(",")}
 NOISE_SEED = 1234  # the step-0 probe's generator seed
 
@@ -82,6 +85,22 @@ def add_noise(weights, sigma, states):
 class NoisySamplerWorker(fsdp_workers.ActorRolloutRefWorker):
     _clean = False
     _states = None
+    _snapshot = None  # staleness: [(name, cpu tensor)] from the last sync
+    _train_syncs = 0
+    _lag = 0
+
+    def _stale(self, original):
+        lag = self._train_syncs % STALE_K
+        self._train_syncs += 1
+        self._lag = lag
+
+        async def stale(weights, **kw):
+            if lag == 0:
+                self._snapshot = [(n, w.detach().to("cpu", copy=True)) for n, w in weights]
+            print(f"STEP2_SYNC stale k={STALE_K} lag={lag} tensors={len(self._snapshot)}", flush=True)
+            return await original(((n, w.to("cuda")) for n, w in self._snapshot), **kw)
+
+        return stale
 
     async def rollout_mode(self):
         if self._states is None:
@@ -95,7 +114,9 @@ class NoisySamplerWorker(fsdp_workers.ActorRolloutRefWorker):
                 shapes.pop("lm_head.weight", None)  # same tensor as the embedding, which vLLM reuses
             self._states = noise_states(shapes)
         original = self.rollout.update_weights
-        if self._clean or SIGMA == 0:
+        if STALE_K and not self._clean:
+            self.rollout.update_weights = self._stale(original)
+        elif self._clean or SIGMA == 0:
             print(f"STEP2_SYNC clean ({'validation' if self._clean else 'on-policy training'})", flush=True)
         else:
             async def noisy(weights, **kw):
@@ -121,7 +142,8 @@ class NoisySamplerWorker(fsdp_workers.ActorRolloutRefWorker):
         q = part.batch["rollout_log_probs"].float().cpu()
         mask = part.batch["attention_mask"][:, -q.shape[1]:].bool().cpu()
         gap = (p - q)[mask].abs()
-        print(f"STEP2_GAP {'val' if self._clean else 'train'} sigma={0 if self._clean else SIGMA} rank={self.rank} tokens={gap.numel()} "
+        print(f"STEP2_GAP {'val' if self._clean else 'train'} sigma={0 if self._clean else SIGMA} "
+              f"lag={0 if self._clean else self._lag} rank={self.rank} tokens={gap.numel()} "
               f"mean={gap.mean():.4f} max={gap.max():.2f}", flush=True)
 
 
@@ -178,7 +200,7 @@ def install():
     tracking.FileLogger = AutoStopLogger
     RayPPOTrainer._save_checkpoint = save_checkpoint
     fsdp_workers.ActorRolloutRefWorker = NoisySamplerWorker
-    print(f"STEP2_PATCHES installed mode={NOISE_MODE} sigma={SIGMA} seed={SEED} save={sorted(SAVE_STEPS)}", flush=True)
+    print(f"STEP2_PATCHES installed stale_k={STALE_K} mode={NOISE_MODE} sigma={SIGMA} seed={SEED} save={sorted(SAVE_STEPS)}", flush=True)
 
 
 _BaseRunner = main_ppo.TaskRunner.__ray_metadata__.modified_class

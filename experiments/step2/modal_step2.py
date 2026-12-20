@@ -27,14 +27,15 @@ image = step1_image.add_local_file(HERE / "train_a1.py", "/opt/step1/train_a1.py
 @app.function(image=image, gpu=f"H100!:{GPUS}", volumes=VOLS, cpu=CPUS, memory=131072, timeout=int(2.1 * 3600),
               retries=modal.Retries(max_retries=2, initial_delay=10.0), single_use_containers=True)
 def train(run: str, seed: int, sigma: float, last_step: int, save_steps: str, max_hours: float, smoke: bool = False,
-          noise_mode: str = "rms"):
+          noise_mode: str = "rms", stale_k: int = 0):
     """Starts from FORK_POINT, or after a restart from the run's own newest checkpoint.
 
     max_hours caps total GPU-container time for the run across restarts, as a spending limit.
     """
     from huggingface_hub import snapshot_download
 
-    assert run.startswith(("a1_", "a0_rerun_")), "step 2 runs must not share a name with a step 1 run"
+    assert run.startswith(("a1_", "a2_", "a0_rerun_")), "step 2 runs must not share a name with a step 1 run"
+    assert not (stale_k and sigma), "staleness runs have no noise"
     out = pathlib.Path(f"/vol/runs/{run}")
     out.mkdir(parents=True, exist_ok=True)
     usage = out / "usage_seconds.json"
@@ -46,9 +47,9 @@ def train(run: str, seed: int, sigma: float, last_step: int, save_steps: str, ma
     args = overrides(run, smoke=False) + [f"trainer.total_training_steps={last_step}"]
     if not (out / "checkpoints/latest_checkpointed_iteration.txt").exists():
         args += ["trainer.resume_mode=resume_path", f"trainer.resume_from_path={FORK_POINT}"]
-    (out / "overrides.json").write_text(json.dumps(dict(seed=seed, sigma=sigma, noise_mode=noise_mode, args=args), indent=1))
+    (out / "overrides.json").write_text(json.dumps(dict(seed=seed, sigma=sigma, noise_mode=noise_mode, stale_k=stale_k, args=args), indent=1))
     env = dict(os.environ, VERL_FILE_LOGGER_PATH=str(out / "metrics.jsonl"), STEP2_SIGMA=str(sigma),
-               STEP2_SEED=str(seed), STEP2_SAVE_STEPS=save_steps, STEP2_NOISE_MODE=noise_mode)
+               STEP2_SEED=str(seed), STEP2_SAVE_STEPS=save_steps, STEP2_NOISE_MODE=noise_mode, STEP2_STALE_K=str(stale_k))
     log = open(out / "train.log", "a", buffering=1)
     p = subprocess.Popen(["python", "-c", "import train_a1; train_a1.main()", *args], env=env, cwd="/tmp",
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -85,7 +86,7 @@ def train(run: str, seed: int, sigma: float, last_step: int, save_steps: str, ma
 def drop_smoke_checkpoints(run: str):
     import shutil
 
-    assert run.startswith("a1_smoke")
+    assert run.startswith(("a1_smoke", "a2_smoke"))
     shutil.rmtree(f"/vol/runs/{run}/checkpoints")
     vol.commit()
 
@@ -108,8 +109,17 @@ def smoke_sigma(sigma: float = 0.02, run: str = "a1_smoke3", noise_mode: str = "
     drop_smoke_checkpoints.remote(run)
 
 
-# name: (sampling seed, sigma, last step, save steps, cap in GPU-container hours)
+@app.local_entrypoint()
+def smoke_stale(k: int = 8, run: str = "a2_smoke"):
+    """k + 1 real steps from the fork point; the train gap is logged at every lag 0..k-1 (and 0 again)."""
+    print("SMOKE", train.remote(run, seed=9, sigma=0.0, last_step=21 + k, save_steps=str(21 + k), max_hours=0.5,
+                                smoke=True, stale_k=k))
+    drop_smoke_checkpoints.remote(run)
+
+
+# name: (sampling seed, sigma, last step, save steps, cap in GPU-container hours[, stale k])
 BATCHES = {
+    "stale": {f"a2_stale16_s{s}": (5 + s, 0.0, 100, "30,40,50,60,70,80,90,100", 1.75, 16) for s in (1, 2)},
     "noise005": {f"a1_noise005_s{s}": (s, 0.05, 170, "70,120,170", 3.2) for s in (1, 2)},
     "followup": {
         "a0_rerun_s3": (3, 0.0, 60, "30,40,50,60", 1.0),
@@ -121,8 +131,9 @@ BATCHES = {
 
 @app.local_entrypoint()
 def launch(batch: str, only: str = ""):
-    for run, (seed, sigma, last, save, cap) in BATCHES[batch].items():
+    for run, (seed, sigma, last, save, cap, *k) in BATCHES[batch].items():
         if only and run not in only.split(","):
             continue
-        call = train.spawn(run, seed=seed, sigma=sigma, last_step=last, save_steps=save, max_hours=cap)
+        call = train.spawn(run, seed=seed, sigma=sigma, last_step=last, save_steps=save, max_hours=cap,
+                            stale_k=k[0] if k else 0)
         print("spawned", run, call.object_id)
