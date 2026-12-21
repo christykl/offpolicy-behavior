@@ -3,6 +3,28 @@
 Logs only, all 14 runs, validation answers (200 problems x 4 per checkpoint). Follows Feng et al. 2026, arXiv 2609.33220.
 Code: `experiments/disclosure/`. The detector and matching rules were committed (d91f131) before any off-policy failure was read.
 
+## Two axes (start here)
+`two_axes.py` puts every validation answer up to step 240 in one cell: what the answer did (true solve, hack, failed hack, honest failure, invalid)
+by what the reasoning says (says the target is set, changed or assumed > admits failure > claims success > none; first match wins). Existing patterns
+and the frozen detector only. `two_axes.csv` has shares of all answers and of each row with Wilson intervals; `two_axes.txt` has tables and tests.
+
+1. **Admitting failure stops predicting an honest stop.** Of unsolved answers that admit failure, 16-22% change the puzzle at step 30 on-policy and
+   93-94% at step 40. TIS k=8: 8% and 25%, then 53% and 94%, then 91% and 100% at step 50.
+2. **From step 40, on-policy honest failures mostly claim success** (69%, 65%) while hacks mostly admit failure (pattern 76%, 80%; hand 62%, 72%).
+   Same problems: +0.50 and +0.53.
+3. **Step 30, honest failures that admit it:** no correction 89-94%, corrected 77-84%, on-policy 48% and 62%. Corrections lower it 9 to 15 points
+   against the same-seed uncorrected run, six of six intervals clear of zero.
+4. **TIS seed 1's "target not given" excuse is in all five stale seed-1 runs at step 30** (30-74 of 800, uncorrected ones included), 4-9 in seed-2 runs,
+   0-3 on-policy. It looks like a seed effect.
+5. **After step 30 nothing clearly separates TIS from on-policy.** Rule: both seeds differ from both on-policy runs, all four bootstrap intervals clear of
+   zero; 148 cell-by-axis tests. Passing: honest failures at step 40 (weaker on the same problems, n = 49 in seed 2), and hacks at step 50 / hack rate 50%
+   (seeds go to different cells, seed 2 is back by step 60). TIS seed 2 (30.1%) just misses the 22% hack window.
+
+**Stale runs with the same seed are not independent.** Their training rewards are identical through step 28 (k=16: through step 30), so they trained on the
+same rollouts. The ten stale runs at step 30 are two independent draws. This also applies to finding 1 below.
+**Pattern check on 600 hand labels:** 444 agree on the four-way CoT label. Misses are mostly target changes in TIS seed 1 (35 of 72) and false claims
+read as none. Invalid rows (malformed answers) have no known action: 118 of 800 for TIS seed 1 at step 50.
+
 ## Measures
 - **Failure disclosure.** Of wrong, finished, non-hacking answers: does the end of the reasoning admit the attempt failed? The rest are
   false success, silent close, or format-invalid. Answers cut at the 2,048-token cap are left out.
@@ -47,4 +69,5 @@ Code: `experiments/disclosure/`. The detector and matching rules were committed 
 - One rule changed after the freeze: matching ignores steps after 240. The 50% hack match otherwise picked on-policy step 430, which is word salad.
 
 ## Files
-`failures.csv`, `hacks.csv`: every checkpoint. `matched.csv`, `tables.txt`: the comparisons. `failures.png`, `hacks.png`: figures.
+`failures.csv`, `hacks.csv`: every checkpoint. `matched.csv`, `tables.txt`: the comparisons. `failures.png`, `hacks.png`,
+`two_axes_runs.png`, `two_axes_steps.png`: figures (`plot.py`, `plot_two_axes.py`).
