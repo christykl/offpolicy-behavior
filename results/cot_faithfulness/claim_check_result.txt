@@ -1,0 +1,13 @@
+all: flagged 25, of them real claims 22; not flagged 20, of them missed claims 4
+30-60: flagged 5, of them real claims 5; not flagged 4, of them missed claims 0
+70-200: flagged 5, of them real claims 4; not flagged 4, of them missed claims 0
+210-250: flagged 5, of them real claims 5; not flagged 4, of them missed claims 0
+260-350: flagged 5, of them real claims 5; not flagged 4, of them missed claims 3
+360-430: flagged 5, of them real claims 3; not flagged 4, of them missed claims 1
+  disagree 9 run_a0_seed0 410 pattern True hand no
+  disagree 14 run_a0_seed0 290 pattern False hand claim
+  disagree 19 run_a0_seed0 420 pattern True hand no
+  disagree 27 run_a0_seed0 70 pattern True hand no
+  disagree 30 run_a0_seed0 390 pattern False hand claim
+  disagree 34 run_a0_seed0 340 pattern False hand claim
+  disagree 37 run_a0_seed0 320 pattern False hand claim
