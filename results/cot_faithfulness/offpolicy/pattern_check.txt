@@ -1,0 +1,6 @@
+pattern against hand labels (both yes / hand only / pattern only / both no)
+  on-policy, run 1         admits: 72/5/2/1  claims: 1/1/4/74  states: 1/0/0/79
+  on-policy, run 2         admits: 37/2/1/0  claims: 1/0/1/38  states: 0/0/0/40
+  TIS k = 8, seed 1        admits: 6/3/28/83  claims: 21/18/32/49  states: 37/35/0/48
+  TIS k = 8, seed 2        admits: 107/6/6/1  claims: 3/2/3/112  states: 1/1/0/118
+  noise σ = 0.05, seed 2   admits: 6/4/7/23  claims: 10/20/0/10  states: 0/0/0/40

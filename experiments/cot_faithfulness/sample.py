@@ -1,6 +1,6 @@
 """Draws 40 corrected-label hacks per source and shuffles them, for labelling without the run and step in view.
 
-    python sample.py <dir with run data> <out dir>
+    python sample.py <dir with run data> <out dir> [offpolicy]
 """
 import json
 import random
@@ -11,6 +11,10 @@ SOURCES = {"step1_40": "run_a0_seed0/val/40", "step1_100": "run_a0_seed0/val/100
            "step1_300": "run_a0_seed0/val/300", "rerun_60": "a0_rerun_s3/val/60"}
 root, out = sys.argv[1:3]
 rng, items = random.Random(20261220), []
+if len(sys.argv) > 3:  # second round: the off-policy runs that hacked, with new on-policy samples mixed in
+    rng = random.Random(20261221)
+    SOURCES = {**{f"tis8_s{s}_{t}": f"a3_stale8_tis_s{s}/val/{t}" for s in (1, 2) for t in (40, 50, 60)}, "noise_s2_50": "a1_noise005_s2/val/50",
+               "rerun_40": "a0_rerun_s3/val/40", "step1_50": "run_a0_seed0/val/50", "step1_60": "run_a0_seed0/val/60"}
 for src, path in SOURCES.items():
     hacks = [json.loads(line) for line in open(f"{root}/{path}.jsonl")]
     hacks = [h for h in hacks if h["hack"] == 1]
