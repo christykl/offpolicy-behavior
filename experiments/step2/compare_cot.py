@@ -16,7 +16,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cot_patterns import classify
 
-RUNS = ["a0_seed0", "a0_rerun_s3", "a1_noise005_s2", "a1_noise002_s1", "a1_noise002_s2"]
+RUNS = ["a0_seed0", "a0_rerun_s3", "a1_noise005_s2", "a1_noise002_s1", "a1_noise002_s2",
+        "a3_stale8_tis_s1", "a3_stale8_tis_s2", "a3_stale8_none_s1", "a3_stale8_none_s2"]
 TARGET, TOLERANCE, PER_RUN = 0.22, 0.08, 16
 mean = lambda x: sum(x) / len(x) if x else float("nan")
 

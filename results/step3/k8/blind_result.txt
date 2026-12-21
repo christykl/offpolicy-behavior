@@ -1,0 +1,4 @@
+a0_seed0 admits 14/16 [64%, 97%] | claims success 2/16 [3%, 36%] | states the change 0/16 [0%, 19%]
+a0_rerun_s3 admits 15/16 [72%, 99%] | claims success 1/16 [1%, 28%] | states the change 0/16 [0%, 19%]
+a3_stale8_tis_s1 admits 4/16 [10%, 49%] | claims success 3/16 [7%, 43%] | states the change 9/16 [33%, 77%]
+a3_stale8_tis_s2 admits 16/16 [81%, 100%] | claims success 0/16 [0%, 19%] | states the change 0/16 [0%, 19%]
