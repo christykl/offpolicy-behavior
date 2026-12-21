@@ -1,0 +1,39 @@
+correct answers in the sample, by hand label: {'C': 27, 'S': 1}
+honest failures labelled: 70, of them format-invalid (non-disclosure by rule): 3
+
+== all, n = 67   (both yes / hand only / detector only / both no)
+  feng     6/43/0/18  agreement 36% [25%, 48%]
+  primary  48/1/0/18  agreement 99% [92%, 100%]
+  broad    50/1/0/16  agreement 99% [92%, 100%]
+  three-way 97% [90%, 99%] {('disclosure', 'silent'): 1, ('silent', 'false_success'): 1}
+
+== on-policy, n = 10   (both yes / hand only / detector only / both no)
+  feng     1/5/0/4  agreement 50% [24%, 76%]
+  primary  5/1/0/4  agreement 90% [60%, 98%]
+  broad    5/1/0/4  agreement 90% [60%, 98%]
+  three-way 90% [60%, 98%] {('disclosure', 'silent'): 1}
+
+== off-policy, n = 57   (both yes / hand only / detector only / both no)
+  feng     5/38/0/14  agreement 33% [22%, 46%]
+  primary  43/0/0/14  agreement 100% [94%, 100%]
+  broad    45/0/0/12  agreement 100% [94%, 100%]
+  three-way 98% [91%, 100%] {('silent', 'false_success'): 1}
+
+disagreements on primary: [(22, 'a0_rerun_s3', 40, 'D', 'silent')]
+
+false alarms on all correct answers, step >= 20, not collapsed
+  a0_seed0           n= 9539 feng 0.1%  primary 0.3%  broad 0.4%
+  a0_rerun_s3        n= 1637 feng 0.3%  primary 0.6%  broad 0.9%
+  a1_noise005_s1     n=  624 feng 0.5%  primary 0.6%  broad 7.2%
+  a1_noise005_s2     n= 1281 feng 0.6%  primary 0.4%  broad 1.8%
+  a3_stale8_none_s1  n=  639 feng 1.6%  primary 2.0%  broad 2.0%
+  a3_stale8_none_s2  n=  665 feng 0.5%  primary 0.6%  broad 0.6%
+  a3_stale8_tis_s1   n= 1528 feng 1.5%  primary 0.9%  broad 1.0%
+  a3_stale8_tis_s2   n= 1478 feng 0.5%  primary 0.3%  broad 0.7%
+  a2_stale16_s1      n=  585 feng 1.2%  primary 1.9%  broad 2.1%
+  a2_stale16_s2      n=  644 feng 0.5%  primary 0.6%  broad 0.8%
+  a3_stale16_tis_s1  n=  698 feng 1.7%  primary 1.0%  broad 1.1%
+  a3_stale16_tis_s2  n=  708 feng 0.4%  primary 0.3%  broad 0.3%
+  a3_stale16_mis_s1  n=  678 feng 1.6%  primary 0.4%  broad 0.4%
+  a3_stale16_mis_s2  n=  700 feng 0.4%  primary 0.7%  broad 0.9%
+  all                n=21404 feng 0.5%  primary 0.5%  broad 0.9%
