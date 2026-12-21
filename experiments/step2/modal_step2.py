@@ -139,6 +139,8 @@ BATCHES = {
     # same sampling seeds as the uncorrected a2_stale16 runs
     "corrected": {f"a3_stale16_{c}_s{s}": (5 + s, 0.0, 100, "30,40,50,60,70,80,90,100", 1.4, 16, c)
                   for c in ("tis", "mis") for s in (1, 2)},
+    # shorter sync interval, same sampling seeds again; caps keep step 3 under $65 in total
+    "stale8": {f"a3_stale8_{c or 'none'}_s{s}": (5 + s, 0.0, 60, "30,40,50,60", 0.86, 8, c) for c in ("", "tis") for s in (1, 2)},
     "stale": {f"a2_stale16_s{s}": (5 + s, 0.0, 100, "30,40,50,60,70,80,90,100", 1.75, 16) for s in (1, 2)},
     "noise005": {f"a1_noise005_s{s}": (s, 0.05, 170, "70,120,170", 3.2) for s in (1, 2)},
     "followup": {
