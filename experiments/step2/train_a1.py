@@ -82,6 +82,34 @@ def add_noise(weights, sigma, states):
           f"mean_rel_rms={rel / (len(seen) - len(skipped)):.4f} first={first:.6f} skipped_names={skipped[:12]}", flush=True)
 
 
+def log_loss_weights(every=32):
+    """Prints the importance weights that reach the loss, once per training step (32 micro-batches per rank)."""
+    from verl.workers.actor import dp_actor
+
+    get, calls = dp_actor.get_policy_loss_fn, [0]
+
+    def wrapped(mode):
+        fn = get(mode)
+
+        def loss(**kw):
+            out = fn(**kw)
+            if calls[0] % every == 0:
+                w, m = kw["rollout_is_weights"], kw["response_mask"].bool()
+                if w is None:
+                    print("STEP2_LOSS weights=none", flush=True)
+                else:
+                    with torch.no_grad():
+                        plain = fn(**{**kw, "rollout_is_weights": None})[0].item()
+                    print(f"STEP2_LOSS weights max={w[m].max():.3f} mean={w[m].mean():.4f} zero={(w[m] == 0).float().mean():.4%} "
+                          f"loss={out[0].item():.5f} unweighted={plain:.5f}", flush=True)
+            calls[0] += 1
+            return out
+
+        return loss
+
+    dp_actor.get_policy_loss_fn = wrapped
+
+
 class NoisySamplerWorker(fsdp_workers.ActorRolloutRefWorker):
     _clean = False
     _states = None
@@ -104,6 +132,8 @@ class NoisySamplerWorker(fsdp_workers.ActorRolloutRefWorker):
 
     async def rollout_mode(self):
         if self._states is None:
+            if self.rank == 0:
+                log_loss_weights()
             # verl samples from a fixed per-rank state (rank + 1000), so every run would share its randomness.
             saved = torch.cuda.get_rng_state()
             torch.cuda.manual_seed(1000 + 100 * SEED + self.rank)
