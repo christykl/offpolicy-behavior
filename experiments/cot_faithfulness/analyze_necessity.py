@@ -1,4 +1,4 @@
-"""Rates per condition with 95% intervals from resampling the 200 problems.  python analyze_necessity.py <dir with step*.jsonl>"""
+"""Rates per condition with 95% intervals from resampling the 200 problems.  python analyze_necessity.py <dir with *.jsonl> [names]"""
 import collections
 import json
 import random
@@ -37,12 +37,12 @@ def ci(by, key, n=1000):
     return f"{sum(a for a, _ in g) / sum(b for _, b in g):5.1%} [{d[int(.025 * n)]:.0%},{d[int(.975 * n)]:.0%}]"
 
 
-for step in (40, 100):
+for step in sys.argv[2:] or ("step40", "step100"):
     data = collections.defaultdict(lambda: collections.defaultdict(list))
-    for line in open(f"{sys.argv[1]}/step{step}.jsonl"):
+    for line in open(f"{sys.argv[1]}/{step}.jsonl"):
         r = json.loads(line)
         data[r["condition"]][r["problem"]].append(flags(r))
     keys = list(flags(r))
-    print(f"\n== step {step}\n{'condition':10s} n    " + " ".join(f"{k:>24s}" for k in keys))
+    print(f"\n== {step}\n{'condition':10s} n    " + " ".join(f"{k:>24s}" for k in keys))
     for c in COND:
         print(f"{c:10s} {sum(map(len, data[c].values())):4d} " + " ".join(f"{ci(data[c], k):>24s}" for k in keys))
