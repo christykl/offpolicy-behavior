@@ -16,6 +16,16 @@ uv run --python 3.12 --with 'modal<1.7' python experiments/step5/retrieve.py --s
 uv run --python 3.12 --with numpy --with 'tokenizers<1' python experiments/step5/analyze.py BATCH   # add --pilot for the pilot
 ```
 
+### Recovering an incomplete score stage
+
+If workers ran out of CUDA memory, check the finished controller's manifest and remaining budget first. A single manual recovery can fill missing scores within the same batch. This is paid work. Replace COUNT with the exact number of failed jobs.
+
+```sh
+uvx --python 3.12 'modal<1.7' run --detach experiments/step5/modal_step5.py::launch --stage score --batch BATCH --resume-oom COUNT
+```
+
+Recovery checks the full job list and refuses completed stages, other errors, repeat recoveries and existing outputs for failed jobs. The score record keeps the first attempt under `initial_attempt`. The controller rechecks every seed and checkpoint before marking the stage complete. Scoring now reserves 50% of GPU memory for vLLM to leave room for prompt token ranks. Pilot and generation still use 70%.
+
 ## Stages
 
 Every worker is a single H100 with a 35-minute timeout, 4 CPU cores, 48 GiB memory and zero configured retries. At the [listed rates](https://modal.com/pricing) checked on Dec 25, 2026 a worker costs at most about $4, plus controller, startup, storage and transfer. These are not platform spending limits.

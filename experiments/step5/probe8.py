@@ -151,11 +151,13 @@ def run(root, out, seed, step, policy, stage):
     request = LoRARequest("step5",1,str(adapter))
     opts = dict(quantization="fp8",kv_cache_dtype="fp8") if policy=="fp8" else {}
     print("Loading", seed,step,policy,adapter,len(keys),digest,flush=True)
-    # Prompt logprobs need memory outside vLLM's share, so leave room and keep prefill batches small.
+    # Full replay can need another 4.6 GiB for prompt token ranks. Reserve less KV
+    # cache for scoring while keeping prefill batches and generation unchanged.
+    utilization = .50 if stage == "score" else .70
     llm = LLM(model=str(base),dtype="bfloat16",enable_lora=True,max_loras=1,max_lora_rank=128,
               max_model_len=4096, max_num_seqs=64, max_num_batched_tokens=4096,
               enforce_eager=True, enable_prefix_caching=False, enable_chunked_prefill=False,
-              gpu_memory_utilization=.70, generation_config="vllm", seed=7123+seed, **opts)
+              gpu_memory_utilization=utilization, generation_config="vllm", seed=7123+seed, **opts)
 
     def generate(prompts, params):
         res = llm.generate([{"prompt_token_ids":p} for p in prompts], params, lora_request=request, use_tqdm=False)
@@ -164,7 +166,8 @@ def run(root, out, seed, step, policy, stage):
         return res
 
     summary = dict(seed=seed,step=step,policy=policy,stage=stage,adapter_step=step-POLICIES[policy],
-                   digest=digest, vllm=vllm.__version__, torch=str(torch.__version__), gpu=torch.cuda.get_device_name())
+                   digest=digest, vllm=vllm.__version__, torch=str(torch.__version__), gpu=torch.cuda.get_device_name(),
+                   gpu_memory_utilization=utilization)
     if stage != "generate":
         summary.update(score_rows(generate, rows, candidates, out, seed, step, policy))
     if stage != "score":

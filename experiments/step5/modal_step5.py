@@ -42,7 +42,10 @@ def worker(batch, seed, step, policy, stage):
         vol.commit()
         return summary
     except Exception:
-        (out/f"error_{stage}.txt").write_text(traceback.format_exc())
+        error = out/f"error_{stage}.txt"
+        if error.exists():
+            error = out/f"error_{stage}_resume.txt"
+        error.write_text(traceback.format_exc())
         vol.commit()
         raise
 
@@ -60,12 +63,41 @@ def verify(results):
         raise ValueError("Scored samples do not align")
 
 
+def resume_plan(output, previous, plans, count):
+    """Recover only missing OOM scores once, retaining the original attempt."""
+    def key(row):
+        return row["seed"], row["step"], row["policy"]
+
+    if not previous or "completed" in previous or "initial_attempt" in previous:
+        raise ValueError("Expected an incomplete first score attempt")
+    failures = previous["errors"]
+    if count <= 0 or len(failures) != count or any("CUDA out of memory" not in e["error"] for e in failures):
+        raise ValueError("Expected exactly the requested number of CUDA OOM failures")
+    failed = {key(e) for e in failures}
+    done = {key(r) for r in previous["summaries"]}
+    if (failed & done or failed | done != set(plans) or len(failed) != count
+            or len(done) != len(previous["summaries"]) or sorted(map(key,previous["jobs"])) != sorted(plans)):
+        raise ValueError("Incomplete or overlapping job records")
+    for s,n,p in plans:
+        folder = output/"main"/f"s{s}_{n}_{p}"
+        for name in ("scores.json", "summary.json"):
+            path = folder/name
+            if (s,n,p) in failed:
+                if path.exists():
+                    raise ValueError(f"Refusing to overwrite {path}")
+            elif not path.is_file() or not path.stat().st_size:
+                raise ValueError(f"Missing prior output {path}")
+    return sorted(failed), [j for j in previous["jobs"] if key(j) in done]
+
+
 @app.function(image=image, cpu=1, volumes={"/vol":vol}, timeout=6400, retries=0)
-def controller(batch, stage):
+def controller(batch, stage, resume_oom=0):
     sys.path.insert(0,"/opt/probe")
     from probe8 import model_paths
     if stage not in STAGES:
         raise ValueError(f"Unknown stage {stage}")
+    if resume_oom and stage != "score":
+        raise ValueError("Can only resume score")
     output = ROOT / "step5" / batch
     path = output / "manifest.json"
     if stage == "pilot":
@@ -76,7 +108,7 @@ def controller(batch, stage):
         previous = STAGES[STAGES.index(stage)-1]
         if not manifest["stages"].get(previous,{}).get("completed"):
             raise ValueError(f"{previous} has not completed in {batch}")
-        if stage in manifest["stages"]:
+        if stage in manifest["stages"] and not resume_oom:
             raise ValueError(f"{stage} was already launched in {batch}")
     plans = [(2,100,p) for p in POLICIES]
     if stage != "pilot":
@@ -93,13 +125,18 @@ def controller(batch, stage):
     if not list(base.glob("*.safetensors")):
         raise FileNotFoundError("No merged SFT model weights")
     record = dict(checks=len(required), started=time.time(), jobs=[], summaries=[], errors=[])
+    todo = plans
+    if resume_oom:
+        prior = manifest["stages"].get("score")
+        todo, retained = resume_plan(output, prior, plans, resume_oom)
+        record.update(initial_attempt=prior, jobs=retained, summaries=list(prior["summaries"]))
     manifest["stages"][stage] = record
     def save():
         path.write_text(json.dumps(manifest,indent=2))
         vol.commit()
     save()
     pending = []
-    for s,n,p in plans:
+    for s,n,p in todo:
         call = worker.spawn(batch,s,n,p,stage)
         pending.append((call,s,n,p))
         record["jobs"].append(dict(id=call.object_id,seed=s,step=n,policy=p))
@@ -124,7 +161,7 @@ def controller(batch, stage):
 
 
 @app.local_entrypoint()
-def launch(stage: str, batch: str = ""):
+def launch(stage: str, batch: str = "", resume_oom: int = 0):
     sys.path.insert(0,str(HERE))
     from retrieve import fetch
     if stage not in STAGES or (stage == "pilot") == bool(batch):
@@ -134,9 +171,12 @@ def launch(stage: str, batch: str = ""):
     batch = batch or time.strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:8]
     local = HERE.parents[1] / "results/step5" / batch
     local.mkdir(parents=True,exist_ok=True)
-    call = controller.spawn(batch,stage)
+    if resume_oom and (stage != "score" or resume_oom < 1):
+        raise SystemExit("--resume-oom requires score and a positive failure count")
+    call = controller.spawn(batch,stage,resume_oom)
     print("BATCH",batch,"STAGE",stage,"CALL",call.object_id,flush=True)
-    (local/f"call_{stage}.json").write_text(json.dumps(dict(batch=batch,stage=stage,call=call.object_id)))
+    name = f"call_{stage}_resume" if resume_oom else f"call_{stage}"
+    (local/f"{name}.json").write_text(json.dumps(dict(batch=batch,stage=stage,call=call.object_id)))
     call.get()
     fetch(vol,batch)
     print("Results:",local,flush=True)
