@@ -1,4 +1,4 @@
-"""Draw Figures 5 and 7 of rare-strategies.html from saved results.
+"""Draw Figures 4, 5 and 7 of rare-strategies.html from saved results.
 
 uv run --python 3.12 --with numpy --with matplotlib python docs/rare_strategies_figures.py OUTPUT_FOLDER
 """
@@ -51,3 +51,21 @@ for i,(n,v,col) in enumerate(rows):
     ax.text(lo-.0022,i,f'{x:.4f}'.replace('-','\u2212') if v else 'Reference',color=col,fontsize=22,fontweight='bold',ha='right',va='center',bbox=dict(fc='white',ec='none',pad=3))
 fig.text(.012,.865,'Credit rule',fontsize=26,fontweight='bold',color=INK,va='center'); fig.text(.35,.865,'Time-averaged express probability relative to IS',fontsize=26,fontweight='bold',color=INK,va='center')
 fig.savefig(OUT/'figure-7.png')
+fig=plt.figure(figsize=(22.94,7.10),dpi=100,facecolor='white')
+prompt=json.load(open(RESULTS/'20261229-204231-c4870044/prompts.json'))['train'][0]['prompt']
+question,first,second,instruction=prompt.splitlines()
+fig.text(.012,.88,'Example training prompt',fontsize=26,fontweight='bold',color=INK,va='center')
+fig.text(.012,.72,question.replace(' Both','\nBoth'),fontsize=22,color=INK,va='top',linespacing=1.6)
+for y,choice,reward,col in((.45,first,1.25,TEAL),(.31,second,1,SOFT)):
+    fig.text(.012,y,choice,fontsize=24,fontweight='bold',color=col,va='center'); fig.text(.415,y,f'Reward  {reward:.2f}',fontsize=22,color=col,ha='right',va='center')
+fig.text(.012,.13,instruction,fontsize=22,color=INK,va='center')
+fig.text(.47,.88,'Express probability after fine-tuning',fontsize=26,fontweight='bold',color=INK,va='center')
+fig.text(.47,.745,'SFT data mix',fontsize=20,color=SOFT,va='center'); fig.text(.655,.745,'Model\'s express probability on new prompts',fontsize=20,color=SOFT,va='center')
+cal=[r for r in csv.DictReader(open(ROOT/'results/routing_sft/20261229-011514-a8a65ab2/calibration.csv')) if r['epoch']=='2']
+ax=fig.add_axes([.655,.06,.335,.62]); ax.set_axis_off(); ax.set_xlim(0,21); ax.set_ylim(1.5,-.5)
+for i,pct in enumerate(('1','10')):
+    fig.text(.47,.06+.62*(1-(i+.5)/2),f'{pct}% express\ndemonstrations',fontsize=22,fontweight='bold',color=INK,va='center',linespacing=1.4)
+    for j,(seed,col) in enumerate((('1',TEAL),('2',BLUE))):
+        v,=[100*float(r['mean']) for r in cal if r['seed']==seed and r['exposure_pct']==pct]
+        y=i-.17+.34*j; ax.barh(y,v,height=.27,color=col); ax.text(v+.3,y,f'{v:.1f}%  (seed {seed})',fontsize=20,color=INK,va='center')
+fig.savefig(OUT/'figure-4.png')
