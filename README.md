@@ -10,6 +10,8 @@ This project asks whether they also change **which behaviors a model learns**, i
 | Truncated IS (TIS) | Weights by `r`, capped at 2 |
 | Masked IS (MIS) | Weights by `r`, but drops the token when `r` is above 2 |
 
+**[Read the write-up (PDF)](docs/rare-strategies.pdf)** for the main results with figures.
+
 ## Research questions
 
 The project began by asking whether corrections change hacking and chain-of-thought (CoT) faithfulness overall. It now focuses on one possible cause. When the trainer learns to favor a rare token faster than the sampler can track, a cap or mask may remove the reinforcement that token needs.
@@ -57,7 +59,7 @@ Routing isolates the mechanism. Qwen3-8B picks standard or express delivery with
 
 ## Where to find things
 
-- **Combined write-up:** [`docs/rare-strategies.html`](docs/rare-strategies.html) covers the Qwen3-8B and routing experiments with figures. Download it and open it in a browser.
+- **Combined write-up:** [`docs/rare-strategies.pdf`](docs/rare-strategies.pdf) covers the Qwen3-8B and routing experiments with figures. It is printed from [`docs/rare-strategies.html`](docs/rare-strategies.html), so regenerate it when that page changes.
 - **3B pilot overview:** [`docs/overview.html`](docs/overview.html) includes example CoTs.
 - **Research log:** [`RESEARCH_LOG.md`](RESEARCH_LOG.md) has dated results, proposals and decisions, including failed runs.
 - **Code:** [`experiments/`](experiments/) has one folder per stage. [`routing_sft/`](experiments/routing_sft/) and [`routing_rl/`](experiments/routing_rl/) hold the routing task.
